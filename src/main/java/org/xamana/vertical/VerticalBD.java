@@ -930,7 +930,14 @@ public class VerticalBD {
                     //si sí comparten se suma, de otro modo 0
                     if(comparten){
                         for (Atributo a : llave) {
-                            sumaSitio+=a.getCostoAtributoxSitio().get(s);
+                            // La llave primaria (a.isPk()) no pasa por la
+                            // verificación de arriba, así que puede no
+                            // tener costo registrado para este sitio;
+                            // sin getOrDefault aquí, costoxSitioMongoV3
+                            // lanzaba NullPointerException en cuanto el
+                            // esquema incluía el atributo llave en algún
+                            // conjunto de afinidad.
+                            sumaSitio+=a.getCostoAtributoxSitio().getOrDefault(s, 0.0);
                         }
                         this.atributosSitioCostos.get(llave).put(s, sumaSitio);
                     }else{
