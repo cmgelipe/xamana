@@ -581,7 +581,7 @@ public class VerticalBD {
                                 ipLinea = remote.substring(0, remote.indexOf(":"));
                                 System.out.println(actual);
                                 System.out.println("SITIO: " + ipLinea);
-                                if (this.oBD.getDirbd().compareTo(ipLinea) != 0) {
+                                if (this.soloIp(this.oBD.getDirbd()).compareTo(ipLinea) != 0) {
                                     ValorAsignadoOperacion = ValorAsignadoOperacion * 2;
                                 }
                                 System.out.println("VAO: " + ValorAsignadoOperacion);
@@ -589,7 +589,7 @@ public class VerticalBD {
                                 System.out.println("CR: " + nJoins);
                                 double costoOperacion = 0.0;
                                 for (Atributo a : listaAtr) {
-                                    if (actual.toLowerCase().contains(a.getNombre().toLowerCase())) {
+                                    if (contieneAtributoComoLlave(actual, a.getNombre())) {
                                         System.out.println("\tTamaño de atributo " + a.getNombre() + ": " + Double.parseDouble(a.getTamanio()));
                                         costoOperacion += ValorAsignadoOperacion * nJoins * Double.parseDouble(a.getTamanio());
                                         costoTotal += costoOperacion;
@@ -686,13 +686,13 @@ public class VerticalBD {
                                 System.out.println("SITIO: " + ipLinea);
                                 int nJoins = 1; //centralizada
                                 System.out.println("CR: " + nJoins);
-                                if (this.oBD.getDirbd().compareTo(ipLinea) != 0) {
+                                if (this.soloIp(this.oBD.getDirbd()).compareTo(ipLinea) != 0) {
                                     ValorAsignadoOperacion = ValorAsignadoOperacion * 2;
                                 }
                                 System.out.println("VAO: " + ValorAsignadoOperacion);
 
                                 for (int o = 0; o < this.oBD.getTabla().getAtributos().size(); o++) {
-                                    if (actual.toLowerCase().contains(this.oBD.getTabla().getAtributos().get(o).getNombre().toLowerCase())) {
+                                    if (contieneAtributoComoLlave(actual, this.oBD.getTabla().getAtributos().get(o).getNombre())) {
                                         System.out.println("\tTamaño de atributo " + this.oBD.getTabla().getAtributos().get(o).getNombre() + ": " + Double.parseDouble(this.oBD.getTabla().getAtributos().get(o).getTamanio()));
                                         double costoOperacion = 0.0;
                                         if (this.oBD.getTabla().getAtributos().get(o).getCostoAtributoxSitio().containsKey(ipLinea)) {
@@ -859,13 +859,13 @@ public class VerticalBD {
                                     ran.writeBytes("SITIO: " + ipLinea + "\n");
                                     int nJoins = 1; //centralizada
                                     ran.writeBytes("CR: " + nJoins + "\n");
-                                    if (this.oBD.getDirbd().compareTo(ipLinea) != 0) {
+                                    if (this.soloIp(this.oBD.getDirbd()).compareTo(ipLinea) != 0) {
                                         ValorAsignadoOperacion = ValorAsignadoOperacion * 2;
                                     }
                                     ran.writeBytes("VAO: " + ValorAsignadoOperacion + "\n");
                                     ArrayList<Atributo> desordenados = new ArrayList<>();
                                     for (int o = 0; o < this.oBD.getTabla().getAtributos().size(); o++) {
-                                        if (actual.toLowerCase().contains(this.oBD.getTabla().getAtributos().get(o).getNombre().toLowerCase())) {
+                                        if (contieneAtributoComoLlave(actual, this.oBD.getTabla().getAtributos().get(o).getNombre())) {
                                             desordenados.add(this.oBD.getTabla().getAtributos().get(o));
                                             ran.writeBytes("\tAtributo " + this.oBD.getTabla().getAtributos().get(o).getNombre() + "\n");
                                             ran.writeBytes("\tTamaño " + Double.parseDouble(this.oBD.getTabla().getAtributos().get(o).getTamanio()) + "\n");
@@ -1090,6 +1090,32 @@ public class VerticalBD {
     }
 
     //PIPE
+    /**
+     * Devuelve solo la parte IP de una dirección, descartando el puerto si
+     * lo tiene (p.ej. "127.0.0.1:27017" -> "127.0.0.1"). Misma lógica que
+     * HMongo.soloIp(): "remote" en el log de mongod viene como ip:puerto y
+     * ya se recorta así (ver ipLinea), pero getDirbd() puede venir con o
+     * sin puerto según cómo se haya configurado el sitio local.
+     */
+    private String soloIp(String direccion) {
+        if (direccion == null) {
+            return "";
+        }
+        int i = direccion.indexOf(":");
+        return (i >= 0) ? direccion.substring(0, i) : direccion;
+    }
+
+    /**
+     * Comprueba si "nombre" aparece como llave JSON completa (entre
+     * comillas) en "actual", sin distinguir mayúsculas/minúsculas, en vez
+     * de una simple coincidencia de subcadena. Evita que, por ejemplo,
+     * "SOPInstanceUID" cuente como accedido cuando en realidad la línea
+     * solo contiene "MediaStorageSOPInstanceUID".
+     */
+    private boolean contieneAtributoComoLlave(String actual, String nombre) {
+        return actual.toLowerCase().contains("\"" + nombre.toLowerCase() + "\"");
+    }
+
     private int incidencias(String origen, String palabra) {
         //costo de reuniones=n+1 
         int i = 1;
@@ -1437,7 +1463,7 @@ public class VerticalBD {
                                 for (int o = 0; o < this.oBD.getTabla().getAtributos().size(); o++) {
                                     Atributo a = this.oBD.getTabla().getAtributos().get(o);
                                     System.out.println("Atributo: " + a.getNombre() + a.getTamanio() + " indice: " + o);
-                                    if (actual.toLowerCase().contains(a.getNombre().toLowerCase()) || !actual.contains("projection")) {
+                                    if (contieneAtributoComoLlave(actual, a.getNombre()) || !actual.contains("projection")) {
                                         HashMap<String, Double> atributoSitios = new HashMap<>();
                                         if (costoAtributoxSitio.get(o) != null) {
                                             atributoSitios = costoAtributoxSitio.get(o);
@@ -1611,7 +1637,7 @@ public class VerticalBD {
                                 for (TablaCosto tc : this.esquemaVertical) {
                                     boolean seUsa = false;
                                     for (Atributo l : tc.getArrAtri()) {
-                                        if (actual.toLowerCase().contains(l.getNombre().toLowerCase()) || (!actual.contains("projection") && j3.has("find"))) {
+                                        if (contieneAtributoComoLlave(actual, l.getNombre()) || (!actual.contains("projection") && j3.has("find"))) {
                                             seUsa = true;
                                         }
                                     }
@@ -1640,7 +1666,7 @@ public class VerticalBD {
                                 for (int o = 0; o < this.oBD.getTabla().getAtributos().size(); o++) {
                                     Atributo a = this.oBD.getTabla().getAtributos().get(o);
 
-                                    if (actual.toLowerCase().contains(a.getNombre().toLowerCase()) || (!actual.contains("projection") && j3.has("find"))) {
+                                    if (contieneAtributoComoLlave(actual, a.getNombre()) || (!actual.contains("projection") && j3.has("find"))) {
                                         //System.out.println("Atributo "+this.oBD.getTabla().getAtributos().get(o).getNombre()+" : "+this.oBD.getTabla().getAtributos().get(o).getTamanio());
                                         costoEsquema += ValorAsignadoOperacion * nJoins * Double.parseDouble(a.getTamanio());
                                     }
