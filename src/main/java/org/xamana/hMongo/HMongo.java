@@ -98,7 +98,7 @@ public class HMongo {
                                                 item.add(p);
                                                 double tuplas = this.nTuplas(p);
                                                 item.add("" + tuplas);
-                                                double costoOpe = (ipLinea.compareTo(this.oBD.getDirbd()) == 0)
+                                                double costoOpe = (ipLinea.compareTo(this.soloIp(this.oBD.getDirbd())) == 0)
                                                         ? ValorAsignadoOperacion * 1 * tuplas : ValorAsignadoOperacion * 2 * tuplas;
                                                 item.add("" + costoOpe);
                                                 if (predicadoCosto.containsKey(p)) {
@@ -121,7 +121,7 @@ public class HMongo {
                                                 item.add(p);
                                                 double tuplas = this.nTuplas(p);
                                                 item.add("" + tuplas);
-                                                double costoOpe = (ipLinea.compareTo(this.oBD.getDirbd()) == 0)
+                                                double costoOpe = (ipLinea.compareTo(this.soloIp(this.oBD.getDirbd())) == 0)
                                                         ? ValorAsignadoOperacion * 1 * tuplas : ValorAsignadoOperacion * 2 * tuplas;
                                                 item.add("" + costoOpe);
                                                 if (predicadoCosto.containsKey(p)) {
@@ -238,6 +238,22 @@ public class HMongo {
         this.traslapeV2(1);
         System.out.println("ESQUEMA HORIZONTAL");
         this.esquema.forEach(x -> System.out.println(x.getPredicate() + " " + x.getPredicadoTraslape()));
+    }
+
+    /**
+     * Devuelve solo la parte IP de una dirección, descartando el puerto si
+     * lo tiene (p.ej. "127.0.0.1:27017" -> "127.0.0.1"). "remote" en el log
+     * de mongod siempre viene como ip:puerto y ya se recorta así (ver
+     * ipLinea más arriba); getDirbd() en cambio puede venir con o sin
+     * puerto según cómo se haya configurado el sitio local, así que antes
+     * de compararla contra ipLinea hay que normalizarla del mismo modo.
+     */
+    private String soloIp(String direccion) {
+        if (direccion == null) {
+            return "";
+        }
+        int i = direccion.indexOf(":");
+        return (i >= 0) ? direccion.substring(0, i) : direccion;
     }
 
     int VAO(String linea) {
