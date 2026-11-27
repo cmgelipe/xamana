@@ -77,6 +77,12 @@ public class BDJB implements Serializable {
     private String fAgregar;
     private String sitioNuevoFragmento;
     private boolean dlgAgregarF;
+    /**
+     * Nombre del bucket GridFS que se propone al marcar un atributo
+     * como multimedia en la fragmentación vertical sin CBIR
+     * (esquemaVertical.xhtml); "fs" es el bucket por defecto de Mongo.
+     */
+    private String bucketGridFSPropuesto = "fs";
 
     /**
      * Creates a new instance of BD
@@ -1383,6 +1389,41 @@ public class BDJB implements Serializable {
      */
     public void setSitioNuevoFragmento(String sitioNuevoFragmento) {
         this.sitioNuevoFragmento = sitioNuevoFragmento;
+    }
+
+    /**
+     * @return the bucketGridFSPropuesto
+     */
+    public String getBucketGridFSPropuesto() {
+        return bucketGridFSPropuesto;
+    }
+
+    /**
+     * @param bucketGridFSPropuesto the bucketGridFSPropuesto to set
+     */
+    public void setBucketGridFSPropuesto(String bucketGridFSPropuesto) {
+        this.bucketGridFSPropuesto = bucketGridFSPropuesto;
+    }
+
+    /**
+     * Fragmentación vertical sin CBIR (esquemaVertical.xhtml): marca
+     * "att" como multimedia y, si es ObjectId, intenta reconocerlo como
+     * referencia al bucket GridFS escrito en bucketGridFSPropuesto
+     * (ver bd.validarYMarcarMultimedia). Avisa en la interfaz si no se
+     * pudo reconocer el bucket.
+     */
+    public void marcarMultimedia(Atributo att) {
+        boolean reconocido = this.obj.validarYMarcarMultimedia(att, this.bucketGridFSPropuesto);
+        if (reconocido) {
+            FacesContext.getCurrentInstance().addMessage(null, new FacesMessage(FacesMessage.SEVERITY_INFO, "Multimedia",
+                    "\"" + att.getNombre() + "\" marcado como multimedia; referencia GridFS en el bucket \"" + att.getGridfsBucket() + "\"."));
+        } else {
+            FacesContext.getCurrentInstance().addMessage(null, new FacesMessage(FacesMessage.SEVERITY_WARN, "Multimedia",
+                    "\"" + att.getNombre() + "\" quedó marcado como multimedia, pero no se pudo confirmar que referencie "
+                    + "el bucket GridFS \"" + this.bucketGridFSPropuesto + "\" (no es ObjectId, no existe \""
+                    + this.bucketGridFSPropuesto + ".files\", o sus valores no están ahí). Se transferirá como atributo "
+                    + "normal, sin copiar archivos GridFS."));
+        }
     }
 
     /**

@@ -17,6 +17,14 @@ public class Atributo {
     private String tipo;
     private String tamanio;
     private boolean multimedia;
+    /**
+     * Nombre del bucket GridFS ("fs" por defecto) al que este atributo
+     * apunta cuando es un ObjectId que referencia archivos (p.ej.
+     * PixelData -> bucket "fs"). null si el atributo no referencia
+     * GridFS (incluye el caso "no es multimedia" y el caso "es
+     * multimedia pero no se pudo verificar que referencie GridFS").
+     */
+    private String gridfsBucket;
     private boolean descriptor;
     private HashMap<String, Double> costoAtributoxSitio;
     private String sitioMasCostoso;
@@ -107,6 +115,20 @@ public class Atributo {
      */
     public void setDescriptor(boolean descriptor) {
         this.descriptor = descriptor;
+    }
+
+    /**
+     * @return the gridfsBucket
+     */
+    public String getGridfsBucket() {
+        return gridfsBucket;
+    }
+
+    /**
+     * @param gridfsBucket the gridfsBucket to set
+     */
+    public void setGridfsBucket(String gridfsBucket) {
+        this.gridfsBucket = gridfsBucket;
     }
 
     /**

@@ -62,10 +62,18 @@ and open the template in the editor.
             <p:growl id="growl" showDetail="true"/>
             <p:panelGrid>
                 <p:row>
-                    <p:column style="width: 10%; vertical-align: top">
-                        <p:dataTable value="#{bd.obj.tabla.atributos}" var="att">
+                    <p:column style="width: 15%; vertical-align: top">
+                        <h:outputText value="GridFS bucket: " /><p:inputText value="#{bd.bucketGridFSPropuesto}" size="6" />
+                        <p:dataTable id="tAtributos" value="#{bd.obj.tabla.atributos}" var="att">
                             <p:column headerText="Atributos (seleccione para agregar)">
                                 <p:commandButton value="#{att.nombre}" ajax="true" disabled="#{att.pk}" action="#{bd.seleccionAtt(att)}" update="f8:d7 f8:growl" />
+                            </p:column>
+                            <p:column headerText="Multimedia">
+                                <p:commandButton value="#{att.multimedia ? 'Multimedia' : 'Marcar multimedia'}"
+                                                  ajax="true" disabled="#{att.pk}" action="#{bd.marcarMultimedia(att)}" update="f8:growl f8:tAtributos" />
+                            </p:column>
+                            <p:column headerText="GridFS">
+                                <h:outputText value="#{att.gridfsBucket}" />
                             </p:column>
                         </p:dataTable> <br/>
                         <p:commandButton value="Add fragment" action="#{bd.setDlgAgregarF(true)}" update="f8:dlgAgregarFragmento"/>
