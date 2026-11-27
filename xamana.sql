@@ -36,7 +36,8 @@ CREATE TABLE `atributo` (
   `descriptor` tinyint(1) DEFAULT NULL,
   `multimedia` tinyint(1) DEFAULT NULL,
   `id_tabla` bigint(10) DEFAULT NULL,
-  `gridfsBucket` varchar(255) DEFAULT NULL
+  `gridfsBucket` varchar(255) DEFAULT NULL,
+  `pk` tinyint(1) DEFAULT 0
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------
@@ -123,7 +124,8 @@ CREATE TABLE `fragmento` (
   `id_tabla` bigint(10) NOT NULL,
   `id_sitio` bigint(10) NOT NULL,
   `noperaciones` decimal(10,2) DEFAULT NULL,
-  `ndesempenio` decimal(10,2) DEFAULT NULL
+  `ndesempenio` decimal(10,2) DEFAULT NULL,
+  `isCBIR` tinyint(1) DEFAULT 0
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
@@ -296,7 +298,8 @@ CREATE TABLE `tabla` (
   `umbral_op` int(10) NOT NULL,
   `umbral_des` int(10) NOT NULL,
   `tipo_frag` varchar(2) NOT NULL,
-  `id_BD` bigint(10) NOT NULL
+  `id_BD` bigint(10) NOT NULL,
+  `ndesempenio` decimal(10,2) DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
