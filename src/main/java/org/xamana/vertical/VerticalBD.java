@@ -1057,13 +1057,19 @@ public class VerticalBD {
             //llave primaria explícitamente, porque los conjuntos de
             //afinidad en "filtrados" ya no la incluyen (ver el bucle que
             //construye "desordenados" en este método).
-            for (ArrayList<Atributo> listaAtt : filtrados.keySet()) {
+            for (Map.Entry<ArrayList<Atributo>, Double> entradaFiltrado : filtrados.entrySet()) {
+                ArrayList<Atributo> listaAtt = entradaFiltrado.getKey();
+                // El costo se lee ANTES de agregar la llave: listaAtt es la
+                // propia llave de "filtrados", y agregarle un elemento
+                // cambia su hashCode, lo que rompería un get() posterior
+                // sobre el mismo HashMap.
+                double costo = entradaFiltrado.getValue();
                 if (!listaAtt.contains(this.oBD.getTabla().getAtributoLlave())) {
                     listaAtt.add(this.oBD.getTabla().getAtributoLlave());
                 }
                 TablaCosto tc = new TablaCosto();
                 tc.setArrAtri(listaAtt);
-                tc.setCosto(filtrados.get(listaAtt));
+                tc.setCosto(costo);
                 tc.setMultimedia(false);
                 preEsquema.add(tc);
             }
