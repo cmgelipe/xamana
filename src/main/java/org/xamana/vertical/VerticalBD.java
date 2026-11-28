@@ -865,6 +865,17 @@ public class VerticalBD {
                                     ran.writeBytes("VAO: " + ValorAsignadoOperacion + "\n");
                                     ArrayList<Atributo> desordenados = new ArrayList<>();
                                     for (int o = 0; o < this.oBD.getTabla().getAtributos().size(); o++) {
+                                        // Fase 6, Parte 1: la llave primaria (_id) queda fuera de los
+                                        // conjuntos de afinidad. Desde que SimulQUERY v5 filtra siempre
+                                        // por {_id: valor}, "_id" aparece como llave JSON en prácticamente
+                                        // todas las líneas del log, así que contieneAtributoComoLlave la
+                                        // emparejaba aquí igual que a cualquier atributo real, inflando su
+                                        // costo por sitio y metiéndola en cada conjunto. La llave ya se
+                                        // agrega explícitamente a cada fragmento final más abajo (ver el
+                                        // bucle "Agregar a preesquema los nuevos fragmentos").
+                                        if (this.oBD.getTabla().getAtributos().get(o).isPk()) {
+                                            continue;
+                                        }
                                         if (contieneAtributoComoLlave(actual, this.oBD.getTabla().getAtributos().get(o).getNombre())) {
                                             desordenados.add(this.oBD.getTabla().getAtributos().get(o));
                                             ran.writeBytes("\tAtributo " + this.oBD.getTabla().getAtributos().get(o).getNombre() + "\n");
@@ -1017,6 +1028,13 @@ public class VerticalBD {
             //no agregar atts multimedia
             ArrayList<Atributo> faltantes = new ArrayList<>();
             for (Atributo t : this.oBD.getTabla().getAtributos()) {
+                // Fase 6, Parte 1: la llave primaria ya no pasa por este
+                // conteo de "faltantes" (nunca puede estar ya en filtrados,
+                // porque filtrados ya no la incluye) ni se agrega aquí: se
+                // agrega una sola vez por fragmento, más abajo.
+                if (t.isPk()) {
+                    continue;
+                }
                 boolean yaLoContiene = false;
                 for (ArrayList<Atributo> l : filtrados.keySet()) {
                     for (Atributo i : l) {
@@ -1035,7 +1053,14 @@ public class VerticalBD {
             }
 
             //Agregar a preesquema los nuevos fragmentos
+            //Fase 6, Parte 1: cada fragmento ordinario recibe aquí su
+            //llave primaria explícitamente, porque los conjuntos de
+            //afinidad en "filtrados" ya no la incluyen (ver el bucle que
+            //construye "desordenados" en este método).
             for (ArrayList<Atributo> listaAtt : filtrados.keySet()) {
+                if (!listaAtt.contains(this.oBD.getTabla().getAtributoLlave())) {
+                    listaAtt.add(this.oBD.getTabla().getAtributoLlave());
+                }
                 TablaCosto tc = new TablaCosto();
                 tc.setArrAtri(listaAtt);
                 tc.setCosto(filtrados.get(listaAtt));
@@ -1778,17 +1803,12 @@ public class VerticalBD {
     }
 
     public void initMatrizAfinidad(ArrayList<Atributo> attOpe) {
-        //Agregar llave primaria a attOpe si no la tiene
-        boolean llavePrimaria = false;
-        for (Atributo it : attOpe) {
-            if (it.isPk()) {
-                llavePrimaria = true;
-            }
-        }
-        if (!llavePrimaria) {
-            this.oBD.getTabla().getAtributoLlave().setPk(true);
-            attOpe.add(this.oBD.getTabla().getAtributoLlave());
-        }
+        // Fase 6, Parte 1: ya no se agrega aquí la llave primaria a los
+        // conjuntos de afinidad (costoxSitioMongoV3 la excluye desde el
+        // origen, ver ese método, y es el único llamador del flujo real de
+        // "Generate schema" para Mongo vertical sin CBIR). Antes de esta
+        // fase este método agregaba incondicionalmente la llave a attOpe
+        // cuando no venía ya incluida.
 
         boolean itemEncontrado = false;
         Iterator<ArrayList<Atributo>> it = atributosSitioCostos.keySet().iterator();
