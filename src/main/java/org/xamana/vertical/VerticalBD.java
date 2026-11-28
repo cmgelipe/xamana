@@ -1059,6 +1059,17 @@ public class VerticalBD {
             //construye "desordenados" en este método).
             for (Map.Entry<ArrayList<Atributo>, Double> entradaFiltrado : filtrados.entrySet()) {
                 ArrayList<Atributo> listaAtt = entradaFiltrado.getKey();
+                // Fase 7, Parte 1: un conjunto de afinidad vacío (ningún
+                // atributo además de la llave) aparece porque las
+                // operaciones delete solo tienen "_id" en el log (ningún
+                // otro nombre de atributo), así que "desordenados" llega
+                // vacío a initMatrizAfinidad y ese conjunto vacío sobrevive
+                // el filtrado de los pasos 1-5. Sin este guard, el bucle de
+                // abajo le agregaba la llave primaria y producía un
+                // fragmento con _id como único atributo.
+                if (listaAtt.isEmpty()) {
+                    continue;
+                }
                 // El costo se lee ANTES de agregar la llave: listaAtt es la
                 // propia llave de "filtrados", y agregarle un elemento
                 // cambia su hashCode, lo que rompería un get() posterior
