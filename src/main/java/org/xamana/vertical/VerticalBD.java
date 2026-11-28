@@ -1043,6 +1043,30 @@ public class VerticalBD {
                 preEsquema.add(tc);
             }
 
+            //6.- FRAGMENTO AUTOMÁTICO POR ATRIBUTO MULTIMEDIA (Fase 5, Parte 2)
+            //El esquema automático sin CBIR, por diseño (paso 1 de este
+            //método), nunca construye un fragmento para un atributo
+            //multimedia: ese paso siempre fue responsabilidad del flujo CON
+            //CBIR (esquemaVerticalCBIR/obtenerFragmentosMultimedia). Aquí se
+            //crea, para cada atributo marcado como multimedia, un fragmento
+            //propio {llave primaria, atributo}; el bucle de costo/sitio que
+            //sigue (que ya recorre preEsquema) le asigna el sitio con mayor
+            //Atributo.getCostoAtributoxSitio() igual que a cualquier otro
+            //fragmento, así que ese atributo no vuelve a aparecer en ningún
+            //otro fragmento.
+            for (Atributo att : this.oBD.getTabla().getAtributos()) {
+                if (att.isMultimedia()) {
+                    ArrayList<Atributo> soloMultimedia = new ArrayList<>();
+                    soloMultimedia.add(att);
+                    soloMultimedia.add(this.oBD.getTabla().getAtributoLlave());
+                    TablaCosto tcMultimedia = new TablaCosto();
+                    tcMultimedia.setArrAtri(soloMultimedia);
+                    tcMultimedia.setCosto(0.0);
+                    tcMultimedia.setMultimedia(true);
+                    preEsquema.add(tcMultimedia);
+                }
+            }
+
             //SITIOS Y COSTOS MULTIMEDIA
             for (TablaCosto tc : preEsquema) {
                 double costoFragmento = 0.0;
