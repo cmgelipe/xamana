@@ -1521,11 +1521,22 @@ public class bd implements Serializable {
         int percent = 100 / es.size();
         this.guardarDatos();
         if (this.getTipoBD().compareTo("a") == 0) {
+            this.mensajeErrorTransferencia = null;
             double cDesempenioTablaOriginal = 0.0;
+            boolean todoVerificado = true;
             for (TablaCosto ta : es) {
-                crearTablaVerticalMySQL(ta);
+                boolean ok = crearTablaVerticalMySQL(ta);
+                todoVerificado = todoVerificado && ok;
                 cDesempenioTablaOriginal += ta.getCosto();
                 this.progress1 += percent;
+            }
+            if (!todoVerificado) {
+                //Alguna verificación de filas falló: no se registra el
+                //esquema nuevo (ya no se registró, por fragmento, en
+                //crearTablaVerticalMySQL) y no se toca la tabla origen.
+                //this.mensajeErrorTransferencia ya quedó con el detalle.
+                this.progress1 = 100;
+                return;
             }
             try {
                 AccesoDatos accXamana = new AccesoDatos();
@@ -1558,11 +1569,21 @@ public class bd implements Serializable {
                 e.printStackTrace();
             }
         } else if (this.getTipoBD().compareTo("b") == 0 || this.getTipoBD().compareTo("c") == 0) {
+            this.mensajeErrorTransferencia = null;
             double cDesempenioTablaOriginal = 0.0;
+            boolean todoVerificado = true;
             for (TablaCosto ta : es) {
-                crearTablaVerticalPostgres(ta);
+                boolean ok = crearTablaVerticalPostgres(ta);
+                todoVerificado = todoVerificado && ok;
                 cDesempenioTablaOriginal += ta.getCosto();
                 this.progress1 += percent;
+            }
+            if (!todoVerificado) {
+                //Alguna verificación de filas falló: no se registra el
+                //esquema nuevo y no se toca la tabla origen.
+                //this.mensajeErrorTransferencia ya quedó con el detalle.
+                this.progress1 = 100;
+                return;
             }
             try {
                 AccesoDatos accXamana = new AccesoDatos();
@@ -1694,7 +1715,8 @@ public class bd implements Serializable {
     }
 
     //PIPE
-    public void crearTablaVerticalMySQL(TablaCosto frag) {
+    public boolean crearTablaVerticalMySQL(TablaCosto frag) {
+        boolean ok = true;
         String sql;
         String att_tipo = "";
         for (Atributo r : frag.getArrAtri()) {
@@ -1763,48 +1785,71 @@ public class bd implements Serializable {
                 }
             }
 
-            //Insertar a XAMANA
-            //SITIO
-            String id_sitio = "";
-            String idFragmento = "";
+            //Verificación: el fragmento en destino debe tener tantas
+            //filas como la tabla de origen (la vertical no filtra
+            //filas, solo columnas) antes de registrar el esquema nuevo
+            //en xamana y de permitir que fragmentarVertical() borre el
+            //origen.
+            ArrayList nDestino = null;
+            AccesoDatos accCuenta = new AccesoDatos(frag.getSitio() + ":" + conexionDestino.getPuerto(), conexionDestino.getBasedatos(), conexionDestino.getUsuario(), conexionDestino.getPassword());
+            if (accCuenta.conectar()) {
+                nDestino = accCuenta.ejecutarConsulta("Select count(*) from " + frag.getNombre());
+                accCuenta.desconectar();
+            }
+            int numDestino = (nDestino != null) ? ((Double) Double.parseDouble("" + ((ArrayList) nDestino.get(0)).get(0))).intValue() : -1;
+            if (numDestino != num) {
+                ok = false;
+                this.mensajeErrorTransferencia = "Fragmento " + frag.getNombre() + ": se copiaron " + numDestino
+                        + " filas pero el origen tiene " + num + ".";
+            }
 
-            AccesoDatos accXamana = new AccesoDatos();
-            if (accXamana.conectar()) {
-                sql = "insert into Sitio (direccion) "
-                        + "select * from (select '" + frag.getSitio() + "' as direccion ) as tmp "
-                        + "where not exists (select direccion from Sitio where direccion='" + frag.getSitio() + "') limit 1;";
-                accXamana.ejecutarComando(sql);
-                sql = "select id_sitio from Sitio where direccion='" + frag.getSitio() + "'";
-                id_sitio = "" + ((ArrayList) accXamana.ejecutarConsulta(sql).get(0)).get(0);
-                //FRAGMENTO
-                if (frag.isMultimedia()) {
-                    accXamana.ejecutarComando("insert into Fragmento(nombre, id_tabla, id_sitio, noperaciones, ndesempenio, isCBIR) value ('"
-                            + frag.getNombre() + "', " + this.getTabla().getIdTabla()
-                            + ", " + id_sitio + ",0," + frag.getCosto() + ",1)");
-                    idFragmento = "" + ((ArrayList) accXamana.ejecutarConsulta("Select LAST_INSERT_ID()").get(0)).get(0);
-                } else {
-                    accXamana.ejecutarComando("insert into Fragmento(nombre, id_tabla, id_sitio, noperaciones, ndesempenio, isCBIR) value ('"
-                            + frag.getNombre() + "', " + this.getTabla().getIdTabla()
-                            + ", " + id_sitio + ",0," + frag.getCosto() + ",0)");
-                    idFragmento = "" + ((ArrayList) accXamana.ejecutarConsulta("Select LAST_INSERT_ID()").get(0)).get(0);
-                }
-                if (!this.isNullorEmpty(idFragmento)) {
-                    for (Atributo a : frag.getArrAtri()) {
-                        accXamana.ejecutarComando("insert into Atributo (tipo,size,nom,id_fragmento,descriptor,multimedia,pk,id_tabla) "
-                                + "values ('" + a.getTipo() + "', " + a.getTamanio() + ", '" + a.getNombre() + "', " + idFragmento + ", "
-                                + (a.isDescriptor() ? 1 : 0) + ", " + (a.isMultimedia() ? 1 : 0) + ", "
-                                + (a.getNombre().compareTo(this.getTabla().getAtributoLlave().getNombre()) == 0 ? 1 : 0) + ", null)");
+            if (ok) {
+                //Insertar a XAMANA
+                //SITIO
+                String id_sitio = "";
+                String idFragmento = "";
+
+                AccesoDatos accXamana = new AccesoDatos();
+                if (accXamana.conectar()) {
+                    sql = "insert into Sitio (direccion) "
+                            + "select * from (select '" + frag.getSitio() + "' as direccion ) as tmp "
+                            + "where not exists (select direccion from Sitio where direccion='" + frag.getSitio() + "') limit 1;";
+                    accXamana.ejecutarComando(sql);
+                    sql = "select id_sitio from Sitio where direccion='" + frag.getSitio() + "'";
+                    id_sitio = "" + ((ArrayList) accXamana.ejecutarConsulta(sql).get(0)).get(0);
+                    //FRAGMENTO
+                    if (frag.isMultimedia()) {
+                        accXamana.ejecutarComando("insert into Fragmento(nombre, id_tabla, id_sitio, noperaciones, ndesempenio, isCBIR) value ('"
+                                + frag.getNombre() + "', " + this.getTabla().getIdTabla()
+                                + ", " + id_sitio + ",0," + frag.getCosto() + ",1)");
+                        idFragmento = "" + ((ArrayList) accXamana.ejecutarConsulta("Select LAST_INSERT_ID()").get(0)).get(0);
+                    } else {
+                        accXamana.ejecutarComando("insert into Fragmento(nombre, id_tabla, id_sitio, noperaciones, ndesempenio, isCBIR) value ('"
+                                + frag.getNombre() + "', " + this.getTabla().getIdTabla()
+                                + ", " + id_sitio + ",0," + frag.getCosto() + ",0)");
+                        idFragmento = "" + ((ArrayList) accXamana.ejecutarConsulta("Select LAST_INSERT_ID()").get(0)).get(0);
                     }
+                    if (!this.isNullorEmpty(idFragmento)) {
+                        for (Atributo a : frag.getArrAtri()) {
+                            accXamana.ejecutarComando("insert into Atributo (tipo,size,nom,id_fragmento,descriptor,multimedia,pk,id_tabla) "
+                                    + "values ('" + a.getTipo() + "', " + a.getTamanio() + ", '" + a.getNombre() + "', " + idFragmento + ", "
+                                    + (a.isDescriptor() ? 1 : 0) + ", " + (a.isMultimedia() ? 1 : 0) + ", "
+                                    + (a.getNombre().compareTo(this.getTabla().getAtributoLlave().getNombre()) == 0 ? 1 : 0) + ", null)");
+                        }
 
+                    }
                 }
             }
         } catch (Exception e) {
             e.printStackTrace();
+            ok = false;
         }
+        return ok;
     }
 
     //PIPE
-    private void crearTablaVerticalPostgres(TablaCosto frag) {
+    private boolean crearTablaVerticalPostgres(TablaCosto frag) {
+        boolean ok = true;
         String sql;
         String att_tipo = "";
         for (Atributo r : frag.getArrAtri()) {
@@ -1881,43 +1926,65 @@ public class bd implements Serializable {
                 }
             }
 
-            //Insertar a XAMANA
-            //SITIO
-            String id_sitio = "";
-            String idFragmento = "";
+            //Verificación: el fragmento en destino debe tener tantas
+            //filas como la tabla de origen (la vertical no filtra
+            //filas, solo columnas) antes de registrar el esquema nuevo
+            //en xamana y de permitir que fragmentarVertical() borre el
+            //origen.
+            ArrayList nDestino = null;
+            AccesoDatosPG accCuenta = new AccesoDatosPG(frag.getSitio() + ":" + conexionDestino.getPuerto(), conexionDestino.getBasedatos(), conexionDestino.getUsuario(), conexionDestino.getPassword());
+            if (accCuenta.conectar()) {
+                nDestino = accCuenta.ejecutarConsulta("Select count(*) from " + frag.getNombre());
+                accCuenta.desconectar();
+            }
+            int numDestino = (nDestino != null) ? ((Double) Double.parseDouble("" + ((ArrayList) nDestino.get(0)).get(0))).intValue() : -1;
+            if (numDestino != num) {
+                ok = false;
+                this.mensajeErrorTransferencia = "Fragmento " + frag.getNombre() + ": se copiaron " + numDestino
+                        + " filas pero el origen tiene " + num + ".";
+            }
 
-            AccesoDatos accXamana = new AccesoDatos();
-            if (accXamana.conectar()) {
-                sql = "insert into Sitio (direccion) "
-                        + "select * from (select '" + frag.getSitio() + "' as direccion ) as tmp "
-                        + "where not exists (select direccion from Sitio where direccion='" + frag.getSitio() + "') limit 1;";
-                accXamana.ejecutarComando(sql);
-                sql = "select id_sitio from Sitio where direccion='" + frag.getSitio() + "'";
-                id_sitio = "" + ((ArrayList) accXamana.ejecutarConsulta(sql).get(0)).get(0);
-                //FRAGMENTO
-                if (frag.isMultimedia()) {
-                    accXamana.ejecutarComando("insert into Fragmento(nombre, id_tabla, id_sitio, noperaciones, ndesempenio, isCBIR) value ('"
-                            + frag.getNombre() + "', " + this.getTabla().getIdTabla()
-                            + ", " + id_sitio + ",0," + frag.getCosto() + ",1)");
-                    idFragmento = "" + ((ArrayList) accXamana.ejecutarConsulta("Select LAST_INSERT_ID()").get(0)).get(0);
-                } else {
-                    accXamana.ejecutarComando("insert into Fragmento(nombre, id_tabla, id_sitio, noperaciones, ndesempenio, isCBIR) value ('"
-                            + frag.getNombre() + "', " + this.getTabla().getIdTabla()
-                            + ", " + id_sitio + ",0," + frag.getCosto() + ",0)");
-                    idFragmento = "" + ((ArrayList) accXamana.ejecutarConsulta("Select LAST_INSERT_ID()").get(0)).get(0);
-                }
-                if (!this.isNullorEmpty(idFragmento)) {
-                    for (Atributo a : frag.getArrAtri()) {
-                        accXamana.ejecutarComando("insert into Atributo (tipo,size,nom,id_fragmento,descriptor,multimedia,pk,id_tabla) "
-                                + "values ('" + a.getTipo() + "', " + a.getTamanio() + ", '" + a.getNombre() + "', " + idFragmento + ", "
-                                + (a.isDescriptor() ? 1 : 0) + ", " + (a.isMultimedia() ? 1 : 0) + ", "
-                                + (a.getNombre().compareTo(this.getTabla().getAtributoLlave().getNombre()) == 0 ? 1 : 0) + ", null)");
+            if (ok) {
+                //Insertar a XAMANA
+                //SITIO
+                String id_sitio = "";
+                String idFragmento = "";
+
+                AccesoDatos accXamana = new AccesoDatos();
+                if (accXamana.conectar()) {
+                    sql = "insert into Sitio (direccion) "
+                            + "select * from (select '" + frag.getSitio() + "' as direccion ) as tmp "
+                            + "where not exists (select direccion from Sitio where direccion='" + frag.getSitio() + "') limit 1;";
+                    accXamana.ejecutarComando(sql);
+                    sql = "select id_sitio from Sitio where direccion='" + frag.getSitio() + "'";
+                    id_sitio = "" + ((ArrayList) accXamana.ejecutarConsulta(sql).get(0)).get(0);
+                    //FRAGMENTO
+                    if (frag.isMultimedia()) {
+                        accXamana.ejecutarComando("insert into Fragmento(nombre, id_tabla, id_sitio, noperaciones, ndesempenio, isCBIR) value ('"
+                                + frag.getNombre() + "', " + this.getTabla().getIdTabla()
+                                + ", " + id_sitio + ",0," + frag.getCosto() + ",1)");
+                        idFragmento = "" + ((ArrayList) accXamana.ejecutarConsulta("Select LAST_INSERT_ID()").get(0)).get(0);
+                    } else {
+                        accXamana.ejecutarComando("insert into Fragmento(nombre, id_tabla, id_sitio, noperaciones, ndesempenio, isCBIR) value ('"
+                                + frag.getNombre() + "', " + this.getTabla().getIdTabla()
+                                + ", " + id_sitio + ",0," + frag.getCosto() + ",0)");
+                        idFragmento = "" + ((ArrayList) accXamana.ejecutarConsulta("Select LAST_INSERT_ID()").get(0)).get(0);
+                    }
+                    if (!this.isNullorEmpty(idFragmento)) {
+                        for (Atributo a : frag.getArrAtri()) {
+                            accXamana.ejecutarComando("insert into Atributo (tipo,size,nom,id_fragmento,descriptor,multimedia,pk,id_tabla) "
+                                    + "values ('" + a.getTipo() + "', " + a.getTamanio() + ", '" + a.getNombre() + "', " + idFragmento + ", "
+                                    + (a.isDescriptor() ? 1 : 0) + ", " + (a.isMultimedia() ? 1 : 0) + ", "
+                                    + (a.getNombre().compareTo(this.getTabla().getAtributoLlave().getNombre()) == 0 ? 1 : 0) + ", null)");
+                        }
                     }
                 }
             }
         } catch (Exception ex) {
             ex.printStackTrace();
+            ok = false;
         }
+        return ok;
     }
 
     private String atributosTipos(ArrayList<Atributo> arrAtri) {
