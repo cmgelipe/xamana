@@ -12,8 +12,18 @@ public class Tabla {
     private String tipoFragment;
     private boolean CBIR=false;
     private String nombre;
-    private Double umbralOP;
-    private Double umbralCO;
+    /**
+     * Umbral de operación/desempeño (sliders "Operation threshold"/
+     * "Performance threshold" en config.xhtml, ligados por EL a estos
+     * campos). El slider de PrimeFaces no empuja un valor al campo
+     * ligado hasta que el usuario lo mueve, así que sin un valor
+     * inicial quedaban null (NOT NULL en tabla.umbral_op/umbral_des) en
+     * cuanto el flujo vertical sin CBIR de Mongo intentaba guardarlos
+     * sin que el administrador hubiera movido el slider. 50/50 son los
+     * valores que también usa el artículo.
+     */
+    private Double umbralOP = 50.0;
+    private Double umbralCO = 50.0;
     private String atributoMultimedia;
     private Atributo atributoLlave;
     private ArrayList<Atributo> Atributos;

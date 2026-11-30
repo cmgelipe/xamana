@@ -581,7 +581,7 @@ public class VerticalBD {
                                 ipLinea = remote.substring(0, remote.indexOf(":"));
                                 System.out.println(actual);
                                 System.out.println("SITIO: " + ipLinea);
-                                if (this.oBD.getDirbd().compareTo(ipLinea) != 0) {
+                                if (this.soloIp(this.oBD.getDirbd()).compareTo(ipLinea) != 0) {
                                     ValorAsignadoOperacion = ValorAsignadoOperacion * 2;
                                 }
                                 System.out.println("VAO: " + ValorAsignadoOperacion);
@@ -589,7 +589,7 @@ public class VerticalBD {
                                 System.out.println("CR: " + nJoins);
                                 double costoOperacion = 0.0;
                                 for (Atributo a : listaAtr) {
-                                    if (actual.toLowerCase().contains(a.getNombre().toLowerCase())) {
+                                    if (contieneAtributoComoLlave(actual, a.getNombre())) {
                                         System.out.println("\tTamaño de atributo " + a.getNombre() + ": " + Double.parseDouble(a.getTamanio()));
                                         costoOperacion += ValorAsignadoOperacion * nJoins * Double.parseDouble(a.getTamanio());
                                         costoTotal += costoOperacion;
@@ -686,13 +686,13 @@ public class VerticalBD {
                                 System.out.println("SITIO: " + ipLinea);
                                 int nJoins = 1; //centralizada
                                 System.out.println("CR: " + nJoins);
-                                if (this.oBD.getDirbd().compareTo(ipLinea) != 0) {
+                                if (this.soloIp(this.oBD.getDirbd()).compareTo(ipLinea) != 0) {
                                     ValorAsignadoOperacion = ValorAsignadoOperacion * 2;
                                 }
                                 System.out.println("VAO: " + ValorAsignadoOperacion);
 
                                 for (int o = 0; o < this.oBD.getTabla().getAtributos().size(); o++) {
-                                    if (actual.toLowerCase().contains(this.oBD.getTabla().getAtributos().get(o).getNombre().toLowerCase())) {
+                                    if (contieneAtributoComoLlave(actual, this.oBD.getTabla().getAtributos().get(o).getNombre())) {
                                         System.out.println("\tTamaño de atributo " + this.oBD.getTabla().getAtributos().get(o).getNombre() + ": " + Double.parseDouble(this.oBD.getTabla().getAtributos().get(o).getTamanio()));
                                         double costoOperacion = 0.0;
                                         if (this.oBD.getTabla().getAtributos().get(o).getCostoAtributoxSitio().containsKey(ipLinea)) {
@@ -859,13 +859,24 @@ public class VerticalBD {
                                     ran.writeBytes("SITIO: " + ipLinea + "\n");
                                     int nJoins = 1; //centralizada
                                     ran.writeBytes("CR: " + nJoins + "\n");
-                                    if (this.oBD.getDirbd().compareTo(ipLinea) != 0) {
+                                    if (this.soloIp(this.oBD.getDirbd()).compareTo(ipLinea) != 0) {
                                         ValorAsignadoOperacion = ValorAsignadoOperacion * 2;
                                     }
                                     ran.writeBytes("VAO: " + ValorAsignadoOperacion + "\n");
                                     ArrayList<Atributo> desordenados = new ArrayList<>();
                                     for (int o = 0; o < this.oBD.getTabla().getAtributos().size(); o++) {
-                                        if (actual.toLowerCase().contains(this.oBD.getTabla().getAtributos().get(o).getNombre().toLowerCase())) {
+                                        // Fase 6, Parte 1: la llave primaria (_id) queda fuera de los
+                                        // conjuntos de afinidad. Desde que SimulQUERY v5 filtra siempre
+                                        // por {_id: valor}, "_id" aparece como llave JSON en prácticamente
+                                        // todas las líneas del log, así que contieneAtributoComoLlave la
+                                        // emparejaba aquí igual que a cualquier atributo real, inflando su
+                                        // costo por sitio y metiéndola en cada conjunto. La llave ya se
+                                        // agrega explícitamente a cada fragmento final más abajo (ver el
+                                        // bucle "Agregar a preesquema los nuevos fragmentos").
+                                        if (this.oBD.getTabla().getAtributos().get(o).isPk()) {
+                                            continue;
+                                        }
+                                        if (contieneAtributoComoLlave(actual, this.oBD.getTabla().getAtributos().get(o).getNombre())) {
                                             desordenados.add(this.oBD.getTabla().getAtributos().get(o));
                                             ran.writeBytes("\tAtributo " + this.oBD.getTabla().getAtributos().get(o).getNombre() + "\n");
                                             ran.writeBytes("\tTamaño " + Double.parseDouble(this.oBD.getTabla().getAtributos().get(o).getTamanio()) + "\n");
@@ -930,7 +941,14 @@ public class VerticalBD {
                     //si sí comparten se suma, de otro modo 0
                     if(comparten){
                         for (Atributo a : llave) {
-                            sumaSitio+=a.getCostoAtributoxSitio().get(s);
+                            // La llave primaria (a.isPk()) no pasa por la
+                            // verificación de arriba, así que puede no
+                            // tener costo registrado para este sitio;
+                            // sin getOrDefault aquí, costoxSitioMongoV3
+                            // lanzaba NullPointerException en cuanto el
+                            // esquema incluía el atributo llave en algún
+                            // conjunto de afinidad.
+                            sumaSitio+=a.getCostoAtributoxSitio().getOrDefault(s, 0.0);
                         }
                         this.atributosSitioCostos.get(llave).put(s, sumaSitio);
                     }else{
@@ -1010,6 +1028,13 @@ public class VerticalBD {
             //no agregar atts multimedia
             ArrayList<Atributo> faltantes = new ArrayList<>();
             for (Atributo t : this.oBD.getTabla().getAtributos()) {
+                // Fase 6, Parte 1: la llave primaria ya no pasa por este
+                // conteo de "faltantes" (nunca puede estar ya en filtrados,
+                // porque filtrados ya no la incluye) ni se agrega aquí: se
+                // agrega una sola vez por fragmento, más abajo.
+                if (t.isPk()) {
+                    continue;
+                }
                 boolean yaLoContiene = false;
                 for (ArrayList<Atributo> l : filtrados.keySet()) {
                     for (Atributo i : l) {
@@ -1028,12 +1053,60 @@ public class VerticalBD {
             }
 
             //Agregar a preesquema los nuevos fragmentos
-            for (ArrayList<Atributo> listaAtt : filtrados.keySet()) {
+            //Fase 6, Parte 1: cada fragmento ordinario recibe aquí su
+            //llave primaria explícitamente, porque los conjuntos de
+            //afinidad en "filtrados" ya no la incluyen (ver el bucle que
+            //construye "desordenados" en este método).
+            for (Map.Entry<ArrayList<Atributo>, Double> entradaFiltrado : filtrados.entrySet()) {
+                ArrayList<Atributo> listaAtt = entradaFiltrado.getKey();
+                // Fase 7, Parte 1: un conjunto de afinidad vacío (ningún
+                // atributo además de la llave) aparece porque las
+                // operaciones delete solo tienen "_id" en el log (ningún
+                // otro nombre de atributo), así que "desordenados" llega
+                // vacío a initMatrizAfinidad y ese conjunto vacío sobrevive
+                // el filtrado de los pasos 1-5. Sin este guard, el bucle de
+                // abajo le agregaba la llave primaria y producía un
+                // fragmento con _id como único atributo.
+                if (listaAtt.isEmpty()) {
+                    continue;
+                }
+                // El costo se lee ANTES de agregar la llave: listaAtt es la
+                // propia llave de "filtrados", y agregarle un elemento
+                // cambia su hashCode, lo que rompería un get() posterior
+                // sobre el mismo HashMap.
+                double costo = entradaFiltrado.getValue();
+                if (!listaAtt.contains(this.oBD.getTabla().getAtributoLlave())) {
+                    listaAtt.add(this.oBD.getTabla().getAtributoLlave());
+                }
                 TablaCosto tc = new TablaCosto();
                 tc.setArrAtri(listaAtt);
-                tc.setCosto(filtrados.get(listaAtt));
+                tc.setCosto(costo);
                 tc.setMultimedia(false);
                 preEsquema.add(tc);
+            }
+
+            //6.- FRAGMENTO AUTOMÁTICO POR ATRIBUTO MULTIMEDIA (Fase 5, Parte 2)
+            //El esquema automático sin CBIR, por diseño (paso 1 de este
+            //método), nunca construye un fragmento para un atributo
+            //multimedia: ese paso siempre fue responsabilidad del flujo CON
+            //CBIR (esquemaVerticalCBIR/obtenerFragmentosMultimedia). Aquí se
+            //crea, para cada atributo marcado como multimedia, un fragmento
+            //propio {llave primaria, atributo}; el bucle de costo/sitio que
+            //sigue (que ya recorre preEsquema) le asigna el sitio con mayor
+            //Atributo.getCostoAtributoxSitio() igual que a cualquier otro
+            //fragmento, así que ese atributo no vuelve a aparecer en ningún
+            //otro fragmento.
+            for (Atributo att : this.oBD.getTabla().getAtributos()) {
+                if (att.isMultimedia()) {
+                    ArrayList<Atributo> soloMultimedia = new ArrayList<>();
+                    soloMultimedia.add(att);
+                    soloMultimedia.add(this.oBD.getTabla().getAtributoLlave());
+                    TablaCosto tcMultimedia = new TablaCosto();
+                    tcMultimedia.setArrAtri(soloMultimedia);
+                    tcMultimedia.setCosto(0.0);
+                    tcMultimedia.setMultimedia(true);
+                    preEsquema.add(tcMultimedia);
+                }
             }
 
             //SITIOS Y COSTOS MULTIMEDIA
@@ -1090,6 +1163,32 @@ public class VerticalBD {
     }
 
     //PIPE
+    /**
+     * Devuelve solo la parte IP de una dirección, descartando el puerto si
+     * lo tiene (p.ej. "127.0.0.1:27017" -> "127.0.0.1"). Misma lógica que
+     * HMongo.soloIp(): "remote" en el log de mongod viene como ip:puerto y
+     * ya se recorta así (ver ipLinea), pero getDirbd() puede venir con o
+     * sin puerto según cómo se haya configurado el sitio local.
+     */
+    private String soloIp(String direccion) {
+        if (direccion == null) {
+            return "";
+        }
+        int i = direccion.indexOf(":");
+        return (i >= 0) ? direccion.substring(0, i) : direccion;
+    }
+
+    /**
+     * Comprueba si "nombre" aparece como llave JSON completa (entre
+     * comillas) en "actual", sin distinguir mayúsculas/minúsculas, en vez
+     * de una simple coincidencia de subcadena. Evita que, por ejemplo,
+     * "SOPInstanceUID" cuente como accedido cuando en realidad la línea
+     * solo contiene "MediaStorageSOPInstanceUID".
+     */
+    private boolean contieneAtributoComoLlave(String actual, String nombre) {
+        return actual.toLowerCase().contains("\"" + nombre.toLowerCase() + "\"");
+    }
+
     private int incidencias(String origen, String palabra) {
         //costo de reuniones=n+1 
         int i = 1;
@@ -1437,7 +1536,7 @@ public class VerticalBD {
                                 for (int o = 0; o < this.oBD.getTabla().getAtributos().size(); o++) {
                                     Atributo a = this.oBD.getTabla().getAtributos().get(o);
                                     System.out.println("Atributo: " + a.getNombre() + a.getTamanio() + " indice: " + o);
-                                    if (actual.toLowerCase().contains(a.getNombre().toLowerCase()) || !actual.contains("projection")) {
+                                    if (contieneAtributoComoLlave(actual, a.getNombre()) || !actual.contains("projection")) {
                                         HashMap<String, Double> atributoSitios = new HashMap<>();
                                         if (costoAtributoxSitio.get(o) != null) {
                                             atributoSitios = costoAtributoxSitio.get(o);
@@ -1611,7 +1710,7 @@ public class VerticalBD {
                                 for (TablaCosto tc : this.esquemaVertical) {
                                     boolean seUsa = false;
                                     for (Atributo l : tc.getArrAtri()) {
-                                        if (actual.toLowerCase().contains(l.getNombre().toLowerCase()) || (!actual.contains("projection") && j3.has("find"))) {
+                                        if (contieneAtributoComoLlave(actual, l.getNombre()) || (!actual.contains("projection") && j3.has("find"))) {
                                             seUsa = true;
                                         }
                                     }
@@ -1640,7 +1739,7 @@ public class VerticalBD {
                                 for (int o = 0; o < this.oBD.getTabla().getAtributos().size(); o++) {
                                     Atributo a = this.oBD.getTabla().getAtributos().get(o);
 
-                                    if (actual.toLowerCase().contains(a.getNombre().toLowerCase()) || (!actual.contains("projection") && j3.has("find"))) {
+                                    if (contieneAtributoComoLlave(actual, a.getNombre()) || (!actual.contains("projection") && j3.has("find"))) {
                                         //System.out.println("Atributo "+this.oBD.getTabla().getAtributos().get(o).getNombre()+" : "+this.oBD.getTabla().getAtributos().get(o).getTamanio());
                                         costoEsquema += ValorAsignadoOperacion * nJoins * Double.parseDouble(a.getTamanio());
                                     }
@@ -1721,17 +1820,12 @@ public class VerticalBD {
     }
 
     public void initMatrizAfinidad(ArrayList<Atributo> attOpe) {
-        //Agregar llave primaria a attOpe si no la tiene
-        boolean llavePrimaria = false;
-        for (Atributo it : attOpe) {
-            if (it.isPk()) {
-                llavePrimaria = true;
-            }
-        }
-        if (!llavePrimaria) {
-            this.oBD.getTabla().getAtributoLlave().setPk(true);
-            attOpe.add(this.oBD.getTabla().getAtributoLlave());
-        }
+        // Fase 6, Parte 1: ya no se agrega aquí la llave primaria a los
+        // conjuntos de afinidad (costoxSitioMongoV3 la excluye desde el
+        // origen, ver ese método, y es el único llamador del flujo real de
+        // "Generate schema" para Mongo vertical sin CBIR). Antes de esta
+        // fase este método agregaba incondicionalmente la llave a attOpe
+        // cuando no venía ya incluida.
 
         boolean itemEncontrado = false;
         Iterator<ArrayList<Atributo>> it = atributosSitioCostos.keySet().iterator();

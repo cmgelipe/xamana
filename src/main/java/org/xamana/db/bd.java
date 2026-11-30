@@ -6,10 +6,15 @@ import com.mongodb.client.MongoDatabase;
 import static com.mongodb.client.model.Accumulators.sum;
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import jakarta.faces.model.SelectItem;
 import org.bson.Document;
 import org.bson.conversions.Bson;
+import org.bson.types.ObjectId;
+import org.xamana.gridfs.RegistroTiempos;
+import org.xamana.gridfs.TransferenciaGridFS;
 import org.xamana.datos.AccesoDatos;
 import org.xamana.datos.AccesoDatosMG;
 import org.xamana.datos.AccesoDatosPG;
@@ -47,6 +52,18 @@ public class bd implements Serializable {
     AccesoDatos accexternomysql;
     private AccesoDatosMG accexternomongo;
     AccesoDatosPG accexternopost;
+    /**
+     * Último error de crearTablaVerticalMongo()/fragmentarVertical()
+     * (null si la última transferencia fue bien), para que la UI lo
+     * muestre.
+     */
+    private String mensajeErrorTransferencia;
+    /**
+     * Directorio (configurable) donde se escribe el CSV de tiempos de
+     * cada transferencia vertical de Mongo. Por defecto, el temporal
+     * del sistema.
+     */
+    private String rutaRegistroTiempos = System.getProperty("java.io.tmpdir");
     private String dirbd;
     private String portbd;
     private String nombd;
@@ -118,6 +135,34 @@ public class bd implements Serializable {
         }
 
         return res;
+    }
+
+    /**
+     * @return the mensajeErrorTransferencia
+     */
+    public String getMensajeErrorTransferencia() {
+        return mensajeErrorTransferencia;
+    }
+
+    /**
+     * @param mensajeErrorTransferencia the mensajeErrorTransferencia to set
+     */
+    public void setMensajeErrorTransferencia(String mensajeErrorTransferencia) {
+        this.mensajeErrorTransferencia = mensajeErrorTransferencia;
+    }
+
+    /**
+     * @return the rutaRegistroTiempos
+     */
+    public String getRutaRegistroTiempos() {
+        return rutaRegistroTiempos;
+    }
+
+    /**
+     * @param rutaRegistroTiempos the rutaRegistroTiempos to set
+     */
+    public void setRutaRegistroTiempos(String rutaRegistroTiempos) {
+        this.rutaRegistroTiempos = rutaRegistroTiempos;
     }
 
     /**
@@ -1476,11 +1521,27 @@ public class bd implements Serializable {
         int percent = 100 / es.size();
         this.guardarDatos();
         if (this.getTipoBD().compareTo("a") == 0) {
+            this.mensajeErrorTransferencia = null;
             double cDesempenioTablaOriginal = 0.0;
+            boolean todoVerificado = true;
             for (TablaCosto ta : es) {
-                crearTablaVerticalMySQL(ta);
+                boolean ok = crearTablaVerticalMySQL(ta);
+                todoVerificado = todoVerificado && ok;
                 cDesempenioTablaOriginal += ta.getCosto();
                 this.progress1 += percent;
+            }
+            if (!todoVerificado) {
+                //Alguna verificación de filas falló: no se registra el
+                //esquema nuevo (ya no se registró, por fragmento, en
+                //crearTablaVerticalMySQL) y no se toca la tabla origen.
+                //this.mensajeErrorTransferencia ya quedó con el detalle.
+                this.progress1 = 100;
+                return;
+            }
+            //Todos los fragmentos se verificaron: ahora sí se registra cada
+            //uno en xamana (antes de esto, ninguno se había registrado).
+            for (TablaCosto ta : es) {
+                registrarFragmentoEnXamanaMySQL(ta);
             }
             try {
                 AccesoDatos accXamana = new AccesoDatos();
@@ -1513,11 +1574,26 @@ public class bd implements Serializable {
                 e.printStackTrace();
             }
         } else if (this.getTipoBD().compareTo("b") == 0 || this.getTipoBD().compareTo("c") == 0) {
+            this.mensajeErrorTransferencia = null;
             double cDesempenioTablaOriginal = 0.0;
+            boolean todoVerificado = true;
             for (TablaCosto ta : es) {
-                crearTablaVerticalPostgres(ta);
+                boolean ok = crearTablaVerticalPostgres(ta);
+                todoVerificado = todoVerificado && ok;
                 cDesempenioTablaOriginal += ta.getCosto();
                 this.progress1 += percent;
+            }
+            if (!todoVerificado) {
+                //Alguna verificación de filas falló: no se registra el
+                //esquema nuevo y no se toca la tabla origen.
+                //this.mensajeErrorTransferencia ya quedó con el detalle.
+                this.progress1 = 100;
+                return;
+            }
+            //Todos los fragmentos se verificaron: ahora sí se registra cada
+            //uno en xamana (antes de esto, ninguno se había registrado).
+            for (TablaCosto ta : es) {
+                registrarFragmentoEnXamanaPost(ta);
             }
             try {
                 AccesoDatos accXamana = new AccesoDatos();
@@ -1551,11 +1627,43 @@ public class bd implements Serializable {
                 e.printStackTrace();
             }
         } else if (this.getTipoBD().compareTo("d") == 0) {
+            this.mensajeErrorTransferencia = null;
             double cDesempenioTablaOriginal = 0.0;
+            boolean todoVerificado = true;
+            RegistroTiempos registro = null;
+            try {
+                registro = new RegistroTiempos(this.getRutaRegistroTiempos());
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
             for (TablaCosto ta : es) {
-                crearTablaVerticalMongo(ta);
+                boolean ok = crearTablaVerticalMongo(ta, registro);
+                todoVerificado = todoVerificado && ok;
                 cDesempenioTablaOriginal += ta.getCosto();
                 this.progress1 += percent;
+            }
+
+            if (!todoVerificado) {
+                //Alguna verificación falló: no se borra nada del
+                //bucket origen y no se hace el unset de la colección
+                //original. this.mensajeErrorTransferencia ya quedó con
+                //el detalle (lo puso crearTablaVerticalMongo).
+                if (registro != null) {
+                    try {
+                        registro.close();
+                    } catch (Exception e) {
+                        e.printStackTrace();
+                    }
+                }
+                this.progress1 = 100;
+                return;
+            }
+            //Todos los fragmentos se verificaron: ahora sí se registra cada
+            //uno en xamana (antes de esto, ninguno se había registrado; ver
+            //nota en crearTablaVerticalMongo sobre el bug anterior de
+            //registrar incondicionalmente).
+            for (TablaCosto ta : es) {
+                registrarFragmentoEnXamanaMongo(ta);
             }
 
             //seccion de eliminar
@@ -1577,15 +1685,46 @@ public class bd implements Serializable {
                 if (accOrigen.conectar()) {
                     MongoDatabase dbOrigen = accOrigen.getMongoClient().getDatabase(conexionOrigen.getBasedatos());
                     MongoCollection<Document> docOrigen = dbOrigen.getCollection(this.getTabla().getNombre());
+
+                    //Todas las verificaciones (documentos + GridFS)
+                    //pasaron: ahora sí se puede borrar del bucket
+                    //origen lo que ya se copió y verificó en destino.
+                    for (TablaCosto ta : es) {
+                        if (ta.getBucketGridFSTransferido() != null && ta.getIdsGridFSTransferidos() != null
+                                && !ta.getIdsGridFSTransferidos().isEmpty()) {
+                            long inicioBorrado = System.nanoTime();
+                            int borrados = TransferenciaGridFS.borrarArchivos(dbOrigen, ta.getBucketGridFSTransferido(), ta.getIdsGridFSTransferidos());
+                            long finBorrado = System.nanoTime();
+                            if (registro != null) {
+                                registro.registrar(ta.getNombre(), "borrado_gridfs_origen", finBorrado - inicioBorrado,
+                                        0, borrados, 0);
+                            }
+                        }
+                    }
+
+                    long inicioUnset = System.nanoTime();
+                    long nDocUnset = docOrigen.countDocuments();
                     for (Atributo a : this.getTabla().getAtributos()) {
                         if (a.getNombre().compareTo("_id") != 0) {
                             docOrigen.updateMany(new Document(), unset(a.getNombre()));
                         }
                     }
+                    long finUnset = System.nanoTime();
+                    if (registro != null) {
+                        registro.registrar("(coleccion original)", "unset", finUnset - inicioUnset, nDocUnset, 0, 0);
+                    }
                 }
 
             } catch (Exception e) {
                 e.printStackTrace();
+            } finally {
+                if (registro != null) {
+                    try {
+                        registro.close();
+                    } catch (Exception e) {
+                        e.printStackTrace();
+                    }
+                }
             }
 
         }
@@ -1593,7 +1732,8 @@ public class bd implements Serializable {
     }
 
     //PIPE
-    public void crearTablaVerticalMySQL(TablaCosto frag) {
+    public boolean crearTablaVerticalMySQL(TablaCosto frag) {
+        boolean ok = true;
         String sql;
         String att_tipo = "";
         for (Atributo r : frag.getArrAtri()) {
@@ -1662,11 +1802,48 @@ public class bd implements Serializable {
                 }
             }
 
-            //Insertar a XAMANA
-            //SITIO
+            //Verificación: el fragmento en destino debe tener tantas
+            //filas como la tabla de origen (la vertical no filtra
+            //filas, solo columnas) antes de registrar el esquema nuevo
+            //en xamana y de permitir que fragmentarVertical() borre el
+            //origen.
+            ArrayList nDestino = null;
+            AccesoDatos accCuenta = new AccesoDatos(frag.getSitio() + ":" + conexionDestino.getPuerto(), conexionDestino.getBasedatos(), conexionDestino.getUsuario(), conexionDestino.getPassword());
+            if (accCuenta.conectar()) {
+                nDestino = accCuenta.ejecutarConsulta("Select count(*) from " + frag.getNombre());
+                accCuenta.desconectar();
+            }
+            int numDestino = (nDestino != null) ? ((Double) Double.parseDouble("" + ((ArrayList) nDestino.get(0)).get(0))).intValue() : -1;
+            if (numDestino != num) {
+                ok = false;
+                this.mensajeErrorTransferencia = "Fragmento " + frag.getNombre() + ": se copiaron " + numDestino
+                        + " filas pero el origen tiene " + num + ".";
+            }
+
+            //Nota: el registro en xamana (tablas Fragmento/Atributo) ya NO
+            //se hace aquí. Se movió a registrarFragmentoEnXamanaMySQL(frag),
+            //que fragmentarVertical() llama solo después de confirmar que
+            //TODOS los fragmentos del esquema se verificaron (antes se
+            //registraba fragmento por fragmento, incluso si otro fragmento
+            //del mismo esquema fallaba más adelante en el mismo bucle).
+        } catch (Exception e) {
+            e.printStackTrace();
+            ok = false;
+        }
+        return ok;
+    }
+
+    /**
+     * Registra en xamana (tablas Sitio/Fragmento/Atributo) un fragmento
+     * MySQL ya copiado y verificado por crearTablaVerticalMySQL(). Se llama
+     * desde fragmentarVertical() solo después de confirmar que TODOS los
+     * fragmentos del esquema se verificaron correctamente.
+     */
+    private void registrarFragmentoEnXamanaMySQL(TablaCosto frag) {
+        try {
+            String sql;
             String id_sitio = "";
             String idFragmento = "";
-
             AccesoDatos accXamana = new AccesoDatos();
             if (accXamana.conectar()) {
                 sql = "insert into Sitio (direccion) "
@@ -1694,7 +1871,6 @@ public class bd implements Serializable {
                                 + (a.isDescriptor() ? 1 : 0) + ", " + (a.isMultimedia() ? 1 : 0) + ", "
                                 + (a.getNombre().compareTo(this.getTabla().getAtributoLlave().getNombre()) == 0 ? 1 : 0) + ", null)");
                     }
-
                 }
             }
         } catch (Exception e) {
@@ -1703,7 +1879,8 @@ public class bd implements Serializable {
     }
 
     //PIPE
-    private void crearTablaVerticalPostgres(TablaCosto frag) {
+    private boolean crearTablaVerticalPostgres(TablaCosto frag) {
+        boolean ok = true;
         String sql;
         String att_tipo = "";
         for (Atributo r : frag.getArrAtri()) {
@@ -1780,11 +1957,47 @@ public class bd implements Serializable {
                 }
             }
 
-            //Insertar a XAMANA
-            //SITIO
+            //Verificación: el fragmento en destino debe tener tantas
+            //filas como la tabla de origen (la vertical no filtra
+            //filas, solo columnas) antes de registrar el esquema nuevo
+            //en xamana y de permitir que fragmentarVertical() borre el
+            //origen.
+            ArrayList nDestino = null;
+            AccesoDatosPG accCuenta = new AccesoDatosPG(frag.getSitio() + ":" + conexionDestino.getPuerto(), conexionDestino.getBasedatos(), conexionDestino.getUsuario(), conexionDestino.getPassword());
+            if (accCuenta.conectar()) {
+                nDestino = accCuenta.ejecutarConsulta("Select count(*) from " + frag.getNombre());
+                accCuenta.desconectar();
+            }
+            int numDestino = (nDestino != null) ? ((Double) Double.parseDouble("" + ((ArrayList) nDestino.get(0)).get(0))).intValue() : -1;
+            if (numDestino != num) {
+                ok = false;
+                this.mensajeErrorTransferencia = "Fragmento " + frag.getNombre() + ": se copiaron " + numDestino
+                        + " filas pero el origen tiene " + num + ".";
+            }
+
+            //Nota: el registro en xamana (tablas Fragmento/Atributo) ya NO
+            //se hace aquí. Se movió a registrarFragmentoEnXamanaPost(frag),
+            //que fragmentarVertical() llama solo después de confirmar que
+            //TODOS los fragmentos del esquema se verificaron.
+        } catch (Exception ex) {
+            ex.printStackTrace();
+            ok = false;
+        }
+        return ok;
+    }
+
+    /**
+     * Registra en xamana (tablas Sitio/Fragmento/Atributo) un fragmento
+     * PostgreSQL/Postgres-XL ya copiado y verificado por
+     * crearTablaVerticalPostgres(). Se llama desde fragmentarVertical() solo
+     * después de confirmar que TODOS los fragmentos del esquema se
+     * verificaron correctamente.
+     */
+    private void registrarFragmentoEnXamanaPost(TablaCosto frag) {
+        try {
+            String sql;
             String id_sitio = "";
             String idFragmento = "";
-
             AccesoDatos accXamana = new AccesoDatos();
             if (accXamana.conectar()) {
                 sql = "insert into Sitio (direccion) "
@@ -1814,8 +2027,8 @@ public class bd implements Serializable {
                     }
                 }
             }
-        } catch (Exception ex) {
-            ex.printStackTrace();
+        } catch (Exception e) {
+            e.printStackTrace();
         }
     }
 
@@ -1828,9 +2041,70 @@ public class bd implements Serializable {
         return cad.stream().map(String::toLowerCase).collect(Collectors.joining(separador));
     }
 
-    public void crearTablaVerticalMongo(TablaCosto frag) {
+    /**
+     * Compara solo la IP de dos direcciones (sin puerto), igual que
+     * HMongo.soloIp()/VerticalBD.soloIp(): aquí se usa para decidir si
+     * el sitio destino de un fragmento es, en realidad, el mismo sitio
+     * de origen.
+     */
+    private String soloIp(String direccion) {
+        if (direccion == null) {
+            return "";
+        }
+        int i = direccion.indexOf(":");
+        return (i >= 0) ? direccion.substring(0, i) : direccion;
+    }
+
+    private boolean mismoSitio(String a, String b) {
+        return soloIp(a).equalsIgnoreCase(soloIp(b));
+    }
+
+    /**
+     * Marca "atributo" como multimedia (fragmentación vertical sin
+     * CBIR) y, si es un ObjectId, intenta reconocerlo como referencia
+     * GridFS: existe la colección "bucketPropuesto.files" y los
+     * valores de una muestra del atributo existen como "_id" ahí. Si
+     * se cumple, deja gridfsBucket=bucketPropuesto; si no, lo deja en
+     * null (el atributo sigue siendo multimedia, solo que sin GridFS
+     * detectado) y devuelve false para que la UI avise.
+     */
+    public boolean validarYMarcarMultimedia(Atributo atributo, String bucketPropuesto) {
+        atributo.setMultimedia(true);
+        atributo.setGridfsBucket(null);
+        if (atributo.getTipo() == null || atributo.getTipo().compareToIgnoreCase("objectId") != 0) {
+            return false;
+        }
+        String bucket = this.isNullorEmpty(bucketPropuesto) ? "fs" : bucketPropuesto.trim();
         try {
-            String sql = "";
+            if (this.getAccexternomongo().conectar()) {
+                MongoDatabase db = this.getAccexternomongo().getMongoClient().getDatabase(this.getNombd());
+                boolean reconocido = TransferenciaGridFS.referenciaGridFS(db, this.getTabla().getNombre(), atributo.getNombre(), bucket);
+                if (reconocido) {
+                    atributo.setGridfsBucket(bucket);
+                    return true;
+                }
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+        return false;
+    }
+
+    /**
+     * Crea y llena en Mongo el fragmento vertical "frag" en su sitio
+     * destino. Si frag contiene un atributo marcado multimedia con
+     * gridfsBucket asignado y el destino es un sitio distinto del
+     * origen, además copia y verifica los archivos GridFS de ese
+     * atributo (puntos 4.a-4.c de la fase 3); si la verificación falla,
+     * devuelve false y no deja nada pendiente de borrar en el origen.
+     * "registro" puede ser null (no se mide nada en ese caso).
+     *
+     * @return true si el fragmento (y, si aplica, su GridFS) quedó
+     * verificado correctamente.
+     */
+    public boolean crearTablaVerticalMongo(TablaCosto frag, RegistroTiempos registro) {
+        boolean ok = true;
+        try {
             Sitio conexionDestino = conexionSitio(frag.getSitio());
             Sitio conexionOrigen = conexionSitio(this.getDirbd());
             AccesoDatosMG accDestino = new AccesoDatosMG(frag.getSitio() + ":" + conexionDestino.getPuerto(), conexionDestino.getBasedatos(), this.getTabla().getNombre(), conexionDestino.getUsuario(), conexionDestino.getPassword());
@@ -1845,51 +2119,146 @@ public class bd implements Serializable {
                 MongoDatabase dbOrigen = accOrigen.getMongoClient().getDatabase(conexionOrigen.getBasedatos());
                 MongoCollection<Document> docOrigen = dbOrigen.getCollection(this.getTabla().getNombre());
 
+                boolean mismoSitio = mismoSitio(frag.getSitio(), this.getDirbd());
+                Atributo atributoMultimedia = null;
+                for (Atributo a : frag.getArrAtri()) {
+                    if (a.isMultimedia() && !this.isNullorEmpty(a.getGridfsBucket())) {
+                        atributoMultimedia = a;
+                        break;
+                    }
+                }
+
+                //4.a: copiar documentos, reuniendo a la vez los ObjectId
+                //distintos del atributo multimedia (si lo hay).
+                Set<ObjectId> idsGridFS = new HashSet<>();
+                long inicioCopiaDoc = System.nanoTime();
                 List<String> nombresAtt = new ArrayList<>();
                 frag.getArrAtri().forEach(x -> nombresAtt.add(x.getNombre()));
                 Bson proyeccion = Projections.fields(Projections.include(nombresAtt));
                 MongoCursor<Document> resultado = docOrigen.find().projection(proyeccion).iterator();
+                long nDocCopiados = 0;
                 while (resultado.hasNext()) {
-                    docDestino.insertOne(resultado.next());
+                    Document doc = resultado.next();
+                    if (atributoMultimedia != null) {
+                        Object valor = doc.get(atributoMultimedia.getNombre());
+                        if (valor instanceof ObjectId) {
+                            idsGridFS.add((ObjectId) valor);
+                        }
+                    }
+                    docDestino.insertOne(doc);
+                    nDocCopiados++;
+                }
+                long finCopiaDoc = System.nanoTime();
+                if (registro != null) {
+                    registro.registrar(frag.getNombre(), "copia_documentos", finCopiaDoc - inicioCopiaDoc, nDocCopiados, 0, 0);
                 }
 
-            }
-
-            //Insertar a XAMANA
-            //SITIO
-            String id_sitio = "";
-            String idFragmento = "";
-
-            AccesoDatos accXamana = new AccesoDatos();
-            if (accXamana.conectar()) {
-                sql = "insert into Sitio (direccion) "
-                        + "select * from (select '" + frag.getSitio() + "' as direccion ) as tmp "
-                        + "where not exists (select direccion from Sitio where direccion='" + frag.getSitio() + "') limit 1;";
-                accXamana.ejecutarComando(sql);
-                sql = "select id_sitio from Sitio where direccion='" + frag.getSitio() + "'";
-
-                id_sitio = "" + ((ArrayList) accXamana.ejecutarConsulta(sql).get(0)).get(0);
-                //FRAGMENTO
-                if (frag.isMultimedia()) {
-                    accXamana.ejecutarComando("insert into Fragmento(nombre, id_tabla, id_sitio, noperaciones, ndesempenio, isCBIR) value ('"
-                            + frag.getNombre() + "', " + this.getTabla().getIdTabla()
-                            + ", " + id_sitio + ",0," + frag.getCosto() + ",1)");
-                    idFragmento = "" + ((ArrayList) accXamana.ejecutarConsulta("Select LAST_INSERT_ID()").get(0)).get(0);
-                } else {
-                    accXamana.ejecutarComando("insert into Fragmento(nombre, id_tabla, id_sitio, noperaciones, ndesempenio, isCBIR) value ('"
-                            + frag.getNombre() + "', " + this.getTabla().getIdTabla()
-                            + ", " + id_sitio + ",0," + frag.getCosto() + ",0)");
-                    idFragmento = "" + ((ArrayList) accXamana.ejecutarConsulta("Select LAST_INSERT_ID()").get(0)).get(0);
+                //4.c (documentos): el fragmento debe tener tantos
+                //documentos como la colección original (la vertical no
+                //filtra filas, solo columnas).
+                long nDocOrigen = docOrigen.countDocuments();
+                if (nDocCopiados != nDocOrigen) {
+                    ok = false;
+                    this.mensajeErrorTransferencia = "Fragmento " + frag.getNombre() + ": se copiaron " + nDocCopiados
+                            + " documentos pero el origen tiene " + nDocOrigen + ".";
                 }
-                if (!this.isNullorEmpty(idFragmento)) {
-                    for (Atributo a : frag.getArrAtri()) {
-                        accXamana.ejecutarComando("insert into Atributo (tipo,size,nom,id_fragmento,descriptor,multimedia,pk,id_tabla) "
-                                + "values ('" + a.getTipo() + "', " + a.getTamanio() + ", '" + a.getNombre() + "', " + idFragmento + ", "
-                                + (a.isDescriptor() ? 1 : 0) + ", " + (a.isMultimedia() ? 1 : 0) + ", "
-                                + (a.getNombre().compareTo(this.getTabla().getAtributoLlave().getNombre()) == 0 ? 1 : 0) + ", null)");
+
+                //4.b y 4.c (GridFS), solo si el atributo referencia
+                //GridFS y el destino es un sitio distinto del origen.
+                if (atributoMultimedia != null && !mismoSitio && !idsGridFS.isEmpty()) {
+                    String bucket = atributoMultimedia.getGridfsBucket();
+
+                    long inicioCopiaGridFS = System.nanoTime();
+                    TransferenciaGridFS.ResultadoCopia copia = TransferenciaGridFS.copiarArchivos(dbOrigen, dbDestino, bucket, idsGridFS);
+                    long finCopiaGridFS = System.nanoTime();
+                    if (registro != null) {
+                        registro.registrar(frag.getNombre(), "copia_gridfs", finCopiaGridFS - inicioCopiaGridFS,
+                                0, copia.archivosCopiados, copia.bytesCopiados);
+                    }
+
+                    long inicioVerificacion = System.nanoTime();
+                    TransferenciaGridFS.ResultadoVerificacion verificacion = TransferenciaGridFS.verificarArchivos(dbOrigen, dbDestino, bucket, idsGridFS);
+                    long finVerificacion = System.nanoTime();
+                    if (registro != null) {
+                        registro.registrar(frag.getNombre(), "verificacion_gridfs", finVerificacion - inicioVerificacion,
+                                0, verificacion.archivosDestino, verificacion.bytesDestino);
+                    }
+
+                    if (!verificacion.ok) {
+                        ok = false;
+                        this.mensajeErrorTransferencia = "Fragmento " + frag.getNombre() + ": verificación de GridFS (bucket "
+                                + bucket + ") falló: " + verificacion.detalle;
+                    } else {
+                        //Quedan listos para que fragmentarVertical() los
+                        //borre del origen DESPUÉS de que todos los
+                        //fragmentos hayan verificado correctamente.
+                        frag.setBucketGridFSTransferido(bucket);
+                        frag.setIdsGridFSTransferidos(idsGridFS);
                     }
                 }
+            } else {
+                ok = false;
+                this.mensajeErrorTransferencia = "Fragmento " + frag.getNombre() + ": no se pudo conectar al origen o al destino.";
             }
+
+            //Nota: el registro en xamana (tablas Fragmento/Atributo) ya NO
+            //se hace aquí. Antes se hacía incondicionalmente en este punto,
+            //incluso si "ok" ya había quedado en false por una verificación
+            //fallida (bug separado del de MySQL/Postgres, que sí estaban
+            //protegidos con "if (ok)"). Ahora se movió a
+            //registrarFragmentoEnXamanaMongo(frag), que fragmentarVertical()
+            //llama solo después de confirmar que TODOS los fragmentos del
+            //esquema se verificaron correctamente.
+        } catch (Exception e) {
+            e.printStackTrace();
+            ok = false;
+            this.mensajeErrorTransferencia = "Fragmento " + frag.getNombre() + ": excepción " + e.getMessage();
+        }
+        return ok;
+    }
+
+    /**
+     * Registra en xamana (tablas Sitio/Fragmento/Atributo) un fragmento
+     * MongoDB ya copiado y verificado por crearTablaVerticalMongo(). Se
+     * llama desde fragmentarVertical() solo después de confirmar que TODOS
+     * los fragmentos del esquema se verificaron correctamente.
+     */
+    private void registrarFragmentoEnXamanaMongo(TablaCosto frag) {
+        try {
+        String sql;
+        String id_sitio = "";
+        String idFragmento = "";
+        AccesoDatos accXamana = new AccesoDatos();
+        if (accXamana.conectar()) {
+            sql = "insert into Sitio (direccion) "
+                    + "select * from (select '" + frag.getSitio() + "' as direccion ) as tmp "
+                    + "where not exists (select direccion from Sitio where direccion='" + frag.getSitio() + "') limit 1;";
+            accXamana.ejecutarComando(sql);
+            sql = "select id_sitio from Sitio where direccion='" + frag.getSitio() + "'";
+
+            id_sitio = "" + ((ArrayList) accXamana.ejecutarConsulta(sql).get(0)).get(0);
+            //FRAGMENTO
+            if (frag.isMultimedia()) {
+                accXamana.ejecutarComando("insert into Fragmento(nombre, id_tabla, id_sitio, noperaciones, ndesempenio, isCBIR) value ('"
+                        + frag.getNombre() + "', " + this.getTabla().getIdTabla()
+                        + ", " + id_sitio + ",0," + frag.getCosto() + ",1)");
+                idFragmento = "" + ((ArrayList) accXamana.ejecutarConsulta("Select LAST_INSERT_ID()").get(0)).get(0);
+            } else {
+                accXamana.ejecutarComando("insert into Fragmento(nombre, id_tabla, id_sitio, noperaciones, ndesempenio, isCBIR) value ('"
+                        + frag.getNombre() + "', " + this.getTabla().getIdTabla()
+                        + ", " + id_sitio + ",0," + frag.getCosto() + ",0)");
+                idFragmento = "" + ((ArrayList) accXamana.ejecutarConsulta("Select LAST_INSERT_ID()").get(0)).get(0);
+            }
+            if (!this.isNullorEmpty(idFragmento)) {
+                for (Atributo a : frag.getArrAtri()) {
+                    accXamana.ejecutarComando("insert into Atributo (tipo,size,nom,id_fragmento,descriptor,multimedia,pk,id_tabla,gridfsBucket) "
+                            + "values ('" + a.getTipo() + "', " + a.getTamanio() + ", '" + a.getNombre() + "', " + idFragmento + ", "
+                            + (a.isDescriptor() ? 1 : 0) + ", " + (a.isMultimedia() ? 1 : 0) + ", "
+                            + (a.getNombre().compareTo(this.getTabla().getAtributoLlave().getNombre()) == 0 ? 1 : 0) + ", null, "
+                            + (a.getGridfsBucket() == null ? "null" : "'" + a.getGridfsBucket() + "'") + ")");
+                }
+            }
+        }
         } catch (Exception e) {
             e.printStackTrace();
         }

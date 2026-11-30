@@ -1,0 +1,8 @@
+ALTER TABLE `fragmento`
+  ADD COLUMN IF NOT EXISTS `isCBIR` tinyint(1) DEFAULT 0;
+
+ALTER TABLE `atributo`
+  ADD COLUMN IF NOT EXISTS `pk` tinyint(1) DEFAULT 0;
+
+ALTER TABLE `tabla`
+  ADD COLUMN IF NOT EXISTS `ndesempenio` decimal(10,2) DEFAULT NULL;
